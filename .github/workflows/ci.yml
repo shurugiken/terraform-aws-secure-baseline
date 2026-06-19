@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  terraform:
+    name: terraform fmt / validate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Terraform fmt (check, recursive)
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init (root, no backend)
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform validate (root)
+        run: terraform validate
+
+      - name: Terraform init (examples/basic, no backend)
+        run: terraform init -backend=false -input=false
+        working-directory: examples/basic
+
+      - name: Terraform validate (examples/basic)
+        run: terraform validate
+        working-directory: examples/basic
