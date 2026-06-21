@@ -19,6 +19,47 @@ Most S3 data-exposure incidents come from defaults: a bucket left public, no enc
 - A **least-privilege IAM role + inline policy** scoped to that one bucket's ARN (no resource wildcards across accounts/buckets)
 - **Consistent tags** applied to all taggable resources via a single `tags` variable
 
+## Architecture
+
+Every resource below is created with its secure setting on by default — there is no
+"insecure mode" to forget to turn off. The bucket is locked down at four layers (public
+access, encryption at rest, TLS in transit, versioning + lifecycle) and the only way in
+is through an IAM role whose inline policy is scoped to this one bucket's ARN.
+
+```mermaid
+flowchart TB
+    consumer["Workload principal<br/>(EC2 by default — via assume_role trust policy)"]
+
+    subgraph iam["Least-privilege IAM (scoped to THIS bucket only)"]
+        role["aws_iam_role.bucket_access<br/>sts:AssumeRole → ec2.amazonaws.com"]
+        policy["aws_iam_role_policy.bucket_access<br/>ListThisBucket: s3:ListBucket on bucket ARN<br/>ReadWriteObjects: s3:GetObject / PutObject / DeleteObject on bucket/*<br/>no s3:*, no Resource '*'"]
+        role --> policy
+    end
+
+    subgraph s3["Secure-by-default S3 bucket — aws_s3_bucket.this"]
+        pab["aws_s3_bucket_public_access_block.this<br/>all 4 settings = true<br/>(block + ignore ACLs, block + restrict public policy)"]
+        enc["aws_s3_bucket_server_side_encryption_configuration.this<br/>SSE-S3 / AES256 by default<br/>SSE-KMS when kms_key_arn is set (bucket_key_enabled)"]
+        ver["aws_s3_bucket_versioning.this<br/>Enabled (versioning_enabled)"]
+        lifecycle["aws_s3_bucket_lifecycle_configuration.this<br/>expire noncurrent versions (noncurrent_version_expiration_days)<br/>abort incomplete multipart uploads (abort_incomplete_multipart_days)"]
+        tls["aws_s3_bucket_policy.tls_only<br/>Deny s3:* when aws:SecureTransport = false<br/>(HTTPS required)"]
+
+        pab -.protects.-> enc
+        ver --> lifecycle
+    end
+
+    consumer -->|assumes| role
+    policy -->|"only ListBucket + Get/Put/DeleteObject"| s3
+    request["Any request"] -->|must be HTTPS| tls
+    tls --> s3
+
+    classDef secure fill:#0b3d2e,stroke:#2ecc71,color:#eafff3;
+    class pab,enc,ver,lifecycle,tls secure;
+```
+
+Legend: green nodes are the always-on security controls. A caller with the role still
+cannot reach the data over plain HTTP (the `tls_only` policy denies it) and cannot reach
+any other bucket (the policy names this bucket's ARN only).
+
 ## Requirements
 
 | Name      | Version   |
