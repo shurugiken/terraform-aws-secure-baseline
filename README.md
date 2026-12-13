@@ -1,5 +1,7 @@
 # terraform-aws-secure-baseline
 
+## What it does
+
 A small, reusable Terraform module that provisions a **hardened AWS S3 bucket** plus a **least-privilege IAM role** scoped to that bucket. It is a reference implementation of a secure-by-default storage baseline you can drop into a larger configuration.
 
 > This repo is a learning/reference module. It is written to be correct and `terraform validate`-clean, but you should review every control against your own requirements before applying it to real infrastructure.
@@ -21,10 +23,9 @@ Most S3 data-exposure incidents come from defaults: a bucket left public, no enc
 
 ## Architecture
 
-Every resource below is created with its secure setting on by default — there is no
-"insecure mode" to forget to turn off. The bucket is locked down at four layers (public
-access, encryption at rest, TLS in transit, versioning + lifecycle) and the only way in
-is through an IAM role whose inline policy is scoped to this one bucket's ARN.
+Every resource below is created with its secure setting on by default. Versioning can be suspended. The bucket is locked down at four layers (public
+access, encryption at rest, TLS in transit, versioning + lifecycle). The module also creates
+an IAM role whose inline policy is scoped to this one bucket's ARN.
 
 ```mermaid
 flowchart TB
@@ -113,13 +114,13 @@ A complete, runnable-to-`validate` example lives in [`examples/basic`](examples/
 | `iam_role_arn`       | ARN of the least-privilege IAM role          |
 | `iam_role_name`      | Name of the least-privilege IAM role         |
 
-## Security rationale — why each control
+## Security rationale: why each control
 
 **Block all public access (`aws_s3_bucket_public_access_block`, all four `true`).**
 This is the highest-value control. It overrides any bucket ACL or policy that would otherwise grant public access, so a later misconfiguration cannot accidentally expose data. The four settings cover both ACL-based and policy-based public grants, for both existing and future grants.
 
 **Server-side encryption at rest.**
-Encrypting objects protects data if the underlying storage is ever accessed outside the intended path. SSE-S3 (AES256) is on at no cost and requires no key management. SSE-KMS adds an auditable key, per-key access control, and CloudTrail visibility of decrypts — at the cost of managing a key. The module defaults to SSE-S3 and lets you opt into KMS by passing a key ARN; `bucket_key_enabled` is turned on for KMS to reduce KMS request costs.
+Encrypting objects protects data if the underlying storage is ever accessed outside the intended path. SSE-S3 (AES256) is on at no cost and requires no key management. SSE-KMS adds an auditable key, per-key access control, and CloudTrail visibility of decrypts (at the cost of managing a key). The module defaults to SSE-S3 and lets you opt into KMS by passing a key ARN; `bucket_key_enabled` is turned on for KMS to reduce KMS request costs.
 
 **Deny non-TLS requests (bucket policy on `aws:SecureTransport`).**
 Encryption at rest does nothing for data moving over the wire. This policy denies any request not made over HTTPS, closing the in-transit gap so the two encryption controls are complementary rather than partial.
@@ -131,17 +132,23 @@ Versioning preserves prior object versions, which is the practical recovery mech
 Versioning without lifecycle management means old versions accumulate forever and quietly grow your bill. The rule expires noncurrent versions after a configurable window and aborts failed multipart uploads, which otherwise leave orphaned, billable parts that are invisible in the console object list.
 
 **Least-privilege IAM (role + bucket-scoped policy).**
-The policy grants only the actions a typical workload needs (`ListBucket` on the bucket; `GetObject`/`PutObject`/`DeleteObject` on its objects) and scopes them to this bucket's ARN only — no `Resource: "*"`, no `s3:*`. This limits blast radius: a compromised credential using this role cannot read or modify any other bucket. The trust policy allows EC2 to assume the role; change the principal to match your actual workload (Lambda, ECS task, etc.).
+The policy grants only the actions a typical workload needs (`ListBucket` on the bucket; `GetObject`/`PutObject`/`DeleteObject` on its objects) and scopes them to this bucket's ARN only (no `Resource: "*"`, no `s3:*`). This limits blast radius: a compromised credential using this role cannot read or modify any other bucket. The trust policy allows EC2 to assume the role; change the principal to match your actual workload (Lambda, ECS task, etc.).
 
 **Consistent tagging.**
 A single `tags` variable is applied to every taggable resource so ownership, environment, and cost allocation stay consistent and queryable across the estate.
 
-## Limitations
+## Current limitations
 
-- This is a **reference module**, not a turnkey compliance package. It does not configure server access logging, an MFA-delete policy, Object Lock / WORM, replication, or a dedicated CloudTrail data-event trail — all of which may be required depending on your controls.
-- The IAM trust policy defaults to the **EC2 service principal**. Adjust it for your real consumer before applying.
-- `bucket_name` must be **globally unique**; the example name will collide if applied as-is.
-- No remote backend or state encryption is configured here — that belongs in the root configuration that consumes the module.
+- This is a reference module. It does not set up access logging, MFA Delete, Object Lock, replication or CloudTrail data events, and your controls may call for them.
+- Only EC2 can assume the IAM role. Lambda or ECS means editing the module.
+- With your own KMS key, the bucket is encrypted but the role still needs permission to use the key.
+- `bucket_name` has to be unique across all of AWS, so the example name will collide.
+- Remote state and state encryption are up to the configuration that calls the module.
+
+## What's next
+
+- Add a `trusted_service_principal` input that defaults to EC2.
+- Give the role the KMS permissions it needs when `kms_key_arn` is set.
 
 ## Verify locally
 
@@ -153,4 +160,4 @@ terraform validate
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
